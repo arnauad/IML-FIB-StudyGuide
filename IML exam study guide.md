@@ -113,7 +113,7 @@ Lazy learners store the training data and do all the work when a query arrives. 
 | --- | --- | --- |
 | Training | Builds a compact model (ID3, ANN, RBF networks) | Stores and organises the examples |
 | Prediction | Applies the model (fast) | Searches, compares and infers (slow) |
-| Approximation | One **global** approximation, committed before any query | Many **local** approximations, one per query |
+| Approximation (guess at target fnc) | One **global** approximation, committed before any query | Many **local** approximations, one per query |
 
 Both solve the same learning task. They differ in **when** generalisation happens, not in whether learning happens. Lazy learning has four advantages: it approximates the target locally, adapts easily to changes (just add examples), suits complex or incomplete domains, and one stored dataset can serve several problems. Its costs are large storage and slow queries.
 
@@ -133,7 +133,7 @@ A **Voronoi diagram** splits the space into one convex cell per training point. 
 
 ### Instance-based learning (Aha, Kibler and Albert, 1991)
 
-IBL is nearest neighbour plus three things: attributes **normalised** to \[0, 1\], a policy for **missing values**, and **incremental** processing (one instance at a time). An instance-based learner is defined by four choices: the distance measure, the number of neighbours, an optional weighting function, and how to combine the neighbours.
+IBL is nearest neighbour plus three things: attributes **normalised** to \[0, 1\], a policy for **missing values**, and **incremental** processing (one instance at a time; starts empty). An instance-based learner is defined by four choices: the distance measure, the number of neighbours, an optional weighting function, and how to combine the neighbours.
 
 - **IB1:** classify each new instance with the instances stored so far, record whether the prediction was right, then store it. It keeps *everything*.
 - **IB2:** stores only **misclassified** instances. This cuts storage, because points far from the class boundary are already classified correctly. It is noise-sensitive, though: noisy points are exactly the ones that get misclassified, so they get stored.
@@ -349,7 +349,7 @@ An SVM picks the separating hyperplane with the **largest margin**. Only the clo
 
 Many hyperplanes separate linearly separable data. A perceptron finds *one* of them. An SVM finds the one farthest from the hardest points, so no prediction is very uncertain. The slide scenarios teach the rules in order: first classify the training points correctly, then maximise the margin. With an outlier, use a soft margin. With concentric classes, map to a higher dimension.
 
-**Statistical learning theory** justifies this. A fat margin leaves the separator little freedom to move, so the model is less complex. With probability 1 − η, test error ≤ training error + √\[(h(log(2N/h) + 1) − log(η/4)) / N\]. Here **h is the VC dimension** (h = m + 1 for a linear classifier in m dimensions) and N is the training size. The bound grows with h and shrinks with N. Empirical risk falls and the confidence term rises with complexity, so the guaranteed risk is U-shaped (the bias–variance picture again).
+**Statistical learning theory** justifies this. A fat margin leaves the separator little freedom to move, so the model is less complex. With probability 1 − η, test error ≤ training error + √\[(h(log(2N/h) + 1) − log(η/4)) / N\]. Here **h is the VC dimension** (h = m + 1 for a linear classifier in m dimensions) and N is the training size. The bound grows with h and shrinks with N. Empirical risk falls and the confidence term rises with complexity, so the guaranteed risk is U-shaped (the bias–variance picture again). The idea is that a more complex model lowers training error but raises the extra term, and more data shrinks the extra term. For SVMs, maximising the margin keeps h low, so a low training error also comes with a good guarantee on test error.
 
 ### Linear SVM (hard margin)
 
@@ -363,13 +363,21 @@ Labels are y ∈ {+1, −1}. The classifier is f(x) = sign(wᵀx + b). The dista
 \min_{w,b}\ \tfrac12 w^\top w\quad\text{s.t.}\quad y_i(w^\top x_i+b)\ge 1\ \ \forall i
 ```
 
-This is a quadratic objective with linear constraints: a convex QP with a unique optimum. Using Lagrange multipliers and the KKT conditions gives the **dual**:
+This is a quadratic objective with linear constraints: a convex QP with a unique optimum. Using Lagrange multipliers (αᵢ) and the KKT conditions gives the **dual **(mathematically equivalent ways of formulating the optimization problem):
 
 ```latex
 \max_\alpha\ \sum_i\alpha_i-\tfrac12\sum_{i,j}\alpha_i\alpha_j y_iy_j\,x_i^\top x_j\quad\text{s.t.}\ \sum_i\alpha_iy_i=0,\ \alpha_i\ge0
 ```
 
 The solution is w = Σ αᵢyᵢxᵢ and f(x) = Σ αᵢyᵢ xᵢᵀx + b. Points with **αᵢ > 0 are the support vectors**. All others have αᵢ = 0 and could be deleted without changing the boundary. The data appear **only through inner products**, both in training and in prediction. That is the door to kernels.
+
+**The dual in plain terms.** It is the primal problem rewritten with one weight αᵢ per training point instead of w and b. Its maximum equals the primal's minimum ½‖w‖², so solving it gives the widest margin.
+
+- i and j both run over the training points. The double sum covers every pair and is just ½‖w‖² written out with w = Σαᵢyᵢxᵢ.
+- Σαᵢyᵢ = 0: the total α on the + points equals the total α on the − points.
+- b is not in the dual. Get it from any support vector: b = yₛ − Σαᵢyᵢ xᵢᵀxₛ.
+- Prediction never needs w: f(x) = sign(Σαᵢyᵢ xᵢᵀx + b), summed over the support vectors only. Swapping xᵢᵀx for K(xᵢ, x) gives a non-linear SVM, even when the mapping has infinite dimensions (RBF).
+- 1D example: − at 0 and 1, + at 3 and 4. The support vectors 1 and 3 get α = ½, giving w = 1, b = −2, a separator at x = 2 and margin 2.
 
 ### Soft margin
 
@@ -461,34 +469,47 @@ With M features there are **2^M subsets**, so exhaustive search is only feasible
 
 ### The four perspectives
 
+Every feature-selection method is described by four independent choices about how it searches the 2^M possible subsets. You pick one option for each:
+
+- **Direction**: where the search starts and which way it moves.
+- **Strategy**: how much of the search space it visits.
+- **Criterion**: the score used to compare two subsets.
+- **Principle**: whether that score comes from the final learner itself.
+
+A separate **stopping criterion** says when to end: a target number of features m, no further improvement, or a time budget. The usual pairings are SFG, SBG and bidirectional with a heuristic (or exhaustive) strategy, and random generation with a non-deterministic one.
+
 **1. Direction**
 
-- **SFG** (sequential forward generation): start empty and add the best feature each step.
-- **SBG** (sequential backward generation): start full and remove the worst feature each step. Slow on big data, because the early steps work with all features.
-- **Bidirectional:** run forward and backward together until they meet in the middle.
-- **Random generation:** sample subsets at random and keep the best so far.
+- **SFG** (sequential forward generation): start with no features. At each step, try adding each remaining feature, score every result, and keep the addition that scores best.
+- **SBG** (sequential backward generation): start with all features. At each step, try removing each one and drop the feature whose removal hurts the score least. It is not SFG in reverse: it can end at a different subset, for example keeping two features that only help together, which SFG may never pick.
+- **Bidirectional:** run SFG and SBG at the same time, one step each. SFG may not add a feature that SBG has removed, and SBG may not remove one that SFG has added, so the growing and shrinking subsets end at the same subset.
+- **Random generation:** jump to random subsets (or make random changes to the current one) and keep the best seen so far.
 
 **2. Strategy**
 
-- **Exhaustive:** O(2^M). It is the *only* strategy that guarantees the optimum.
-- **Heuristic:** a greedy path of at most M steps. Fast, but not optimal.
-- **Non-deterministic** (random, for example genetic algorithms or simulated annealing): the best-so-far subset keeps improving with time, but you never know whether it is optimal.
+- **Exhaustive:** score every one of the 2^M subsets, in any order (forward and backward then give the same result). Cost O(2^M), but it is the *only* strategy that guarantees the optimum.
+- **Heuristic:** follow one greedy path: commit to the best move at each step and never undo it. At most M steps and about M²/2 subsets scored. Fast, but it can miss the best subset.
+- **Non-deterministic** (random, for example genetic algorithms or simulated annealing): the best-so-far subset keeps improving with time, but you never know whether it is optimal. It goes with random generation.
 
 **3. Criteria** (how a subset is scored)
 
-- **Information:** entropy H = −Σ pᵢ log₂ pᵢ and information gain IG(A) = H(D) − Σ (|Dⱼ|/|D|)·H(Dⱼ), the reduction in class uncertainty from knowing A. Also mutual information.
-- **Distance:** class separability (Euclidean, Manhattan, Chebyshev, Minkowski, Canberra, and so on).
-- **Dependence:** correlation with the class, such as Pearson ρ ∈ \[−1, 1\] (linear association only).
-- **Consistency:** find the smallest subset with P(C | subset) = P(C | all features). An *inconsistency* is two examples with the same feature values but different classes.
-- **Accuracy:** the score of a classifier trained on the subset.
+A subset is good if knowing its feature values tells you a lot about the class.
 
-**4. Principle**
+- **Information:** entropy H = −Σ pᵢ log₂ pᵢ and information gain IG(A) = H(D) − Σ (|Dⱼ|/|D|)·H(Dⱼ). Also mutual information. *Intuition:* entropy is how hard it is to guess the class (0 if all examples share one class, 1 for a 50/50 split), and IG is how much easier that guess gets once you know A.
+- **Distance:** class separability, measured with Euclidean, Manhattan, Chebyshev, Minkowski, Canberra and so on. *Intuition:* using only the subset's features, examples of different classes should lie far apart, for example a large distance between the mean of the + class and the mean of the − class.
+- **Dependence:** correlation with the class, such as Pearson ρ ∈ \[−1, 1\] (linear association only). *Intuition:* a good feature rises and falls together with the class label.
+- **Consistency:** find the smallest subset with P(C | subset) = P(C | all features). An *inconsistency* is two examples with the same feature values but different classes. *Intuition:* a good subset never shows two identical-looking examples with different classes. We want the subset to separate between classes as well as all the features do.
+- **Accuracy:** the score of a classifier trained on the subset. *Intuition:* just train the classifier on those features and see how well it does; wrappers use this, while filters use the four cheaper criteria above.
+
+**4. Principle (where the score comes from)**
 
 |  | Filter | Wrapper | Embedded |
 | --- | --- | --- | --- |
 | How it works | Scores features with a cheap measure (information, distance, dependence, consistency) *before* and independently of learning | Uses the target learner's accuracy (via CV) to score each subset | Selection happens *during* training (LASSO, decision-tree splits, RF importance) |
 | Pros | Fast, scales to big data, model-independent (reusable with any learner) | Model-aware: finds the best subset *for this model*, exploits the learner's bias | Uses all data without a separate validation split; no retraining per subset |
 | Cons | Ignores the model, so the subset may be suboptimal for it; relevance is hard to define | Slow (many models), overfitting risk, chosen features may not be the most explanatory | Tied to one learner |
+
+**Example: the four choices together.** Features A, B and C, with a decision tree as the learner. A greedy forward wrapper first scores {A}, {B} and {C} by the tree's CV accuracy and keeps the best, say {A}. It then scores {A, B} and {A, C} and keeps {A, C}. Adding B no longer improves accuracy, so it stops with {A, C}. The choices were: direction forward, strategy heuristic, criterion accuracy, principle wrapper. It scored 5 subsets. An exhaustive search would score all 7, and would also find {B, C} if that pair were the best.
 
 ### Output, evaluation and drawbacks
 
@@ -573,6 +594,8 @@ A **metric** satisfies four properties: symmetry d(A, B) = d(B, A); d(A, A) = 0;
 ### Hierarchical agglomerative clustering (HAC)
 
 Start with every point as its own cluster. Repeatedly **merge the two most similar clusters** and update the proximity matrix, until one cluster is left. The result is a **dendrogram**: leaves are points, and the height of a merge is the linkage distance. Cut it horizontally to get a partition. Big gaps between merge heights suggest good cuts. Rotating branches does not change the tree. *Divisive* (top-down) clustering splits instead of merging.
+
+Once a cluster holds several points, HAC needs a rule (linkage) for the distance between two *clusters*, so it can fill the proximity matrix and pick the closest pair to merge.
 
 | Linkage | Cluster distance = | Behaviour |
 | --- | --- | --- |
@@ -699,7 +722,7 @@ Factor analysis explains many correlated observed variables with a few hidden fa
 
 ### Factor analysis
 
-**Observable** variables are measured directly. **Latent** variables are inferred from them: "quality of life" is inferred from wealth, health, education and so on. FA models each observed variable as a **linear combination of factors plus error**. It has two uses: to explore patterns and to reduce the number of variables.
+**Observable** variables are measured directly. **Latent** variables (factors) are inferred from them: "quality of life" is inferred from wealth, health, education and so on. FA models each observed variable as a **linear combination of factors plus error**. It has two uses: to explore patterns and to reduce the number of variables.
 
 The steps are: select variables → build the correlation matrix → extract factors → **rotate** for interpretability → interpret → validate. A good factor makes sense and has a simple structure (no variable loads heavily on several factors).
 
@@ -730,24 +753,28 @@ PCA is an orthogonal linear transformation (a **rotation** of the axes). PC1 is 
 
 **Limitation:** PCA only guarantees *uncorrelated* components (second-order statistics). It is linear and sensitive to scale.
 
+The eigenvalues are the columns of the matrix. The covariance matrix is symmetric, so its eigenvectors are orthogonal: only in 2D, if PC1 = (a, b), then PC2 =  ±(−b, a). An eigenvector v and -v are the same PC, as flipping the sign only mirrors the scores on that axis; what matters is the relative signs within one eigenvector.
+
+**Tips:** If cov(x, y) > 0, PC1 should have a positive slope. To verify an eigenvector, check that Cov · v = λ · v.&#32;
+
 ### ICA
 
 **The cocktail party problem:** n microphones record different mixtures of n speakers. The goal is to recover each voice. This is **blind source separation**: you know neither the sources nor how they were mixed.
 
-**Model:** x = A·s. Here x are the observed mixtures, A is the unknown **mixing matrix** and s are the independent sources. ICA estimates an unmixing matrix W such that ŝ = Wx ≈ s (WA = I).
+**Model:** x = A·s. Here x are the observed mixtures, A is the unknown **mixing matrix** and s are the independent sources. ICA estimates an unmixing matrix W such that ŝ = Wx ≈ s (WA = I). We want to estimate W so that ŝ are statistically independent and as non-Gaussian as possible.
 
 **Key idea (central limit theorem):** a sum of independent variables is *more Gaussian* than the variables themselves. So the projection wᵀx that is *least* Gaussian corresponds to a single source. **ICA maximises non-Gaussianity.**
 
 Two assumptions:
 
 - The sources are **statistically independent**: p(y₁, y₂) = p(y₁)p(y₂). This is stronger than uncorrelated.
-- The sources are **non-Gaussian**. At most one can be Gaussian, because a mix of Gaussians is again Gaussian and the structure is lost.
+- The sources are **non-Gaussian**. At most one can be Gaussian, because a mix of Gaussians is again Gaussian and the structure is lost. *If two Gaussian sources are independent, then their covariance matrix is the identity matrix, thus rotations of those components con produce other independent components, so the original sources cannot be uniquely identified. Them being non-Gaussian allows us to exploit the CLT.*
 
 Three measures of non-Gaussianity:
 
-- **Kurtosis:** kurt(y) = E{y⁴} − 3(E{y²})². It is 0 for a Gaussian, > 0 for a supergaussian (peaky, heavy tails) and < 0 for a subgaussian (flat) variable. Simple, but sensitive to outliers.
-- **Entropy:** the Gaussian has the *maximum* entropy for a given variance.
-- **Negentropy:** J(y) = H(y\_gauss) − H(y) ≥ 0, and 0 only for a Gaussian. It is robust but hard to compute, so it is approximated with functions like log cosh.
+- **Kurtosis:** It measures how different a distribution is from a Gaussian distribution; a Gaussian variable has excess kurtosis equal to zero. kurt(y) = E{y⁴} − 3(E{y²})². It is 0 for a Gaussian, > 0 for a supergaussian (peaky, heavy tails) and < 0 for a subgaussian (flat) variable. Simple, but sensitive to outliers. We can maximize the absolute kurtosis. *A gaussian distribution has kurtosis equal to 3, thats why substracting 3 makes its excess kurtosis zero.*
+- **Entropy:** the Gaussian has the *maximum* entropy among all continuous probability distributions for a given variance (this is tied with the next point).
+- **Negentropy:** It measures the difference between the entropy of a Gaussian variable and that of our variable, assuming equal variance. The more non-Gaussian the distribution, the larger its negentropy. J(y) = H(y\_gauss) − H(y) ≥ 0, and 0 only for a Gaussian. It is robust but hard to compute, so it is approximated with functions like log cosh. We can maximize the negentropy of wᵀx.
 
 **FastICA** is a fixed-point iteration: w ← E{x(wᵀx)³} − 3w, then normalise w.
 
@@ -863,14 +890,17 @@ MDS takes a matrix of **proximities** (similarities or dissimilarities) between 
 
 *T10 slide 52. From the distance matrix alone, MDS recovers a map with clusters (New York, Boston, Washington) and interpretable dimensions (north/south, east/west).*
 
-**Taxonomy.** By the *type of data*: **metric** MDS uses interval or ratio distances, and **non-metric** MDS uses ranks or ordinal data, fitting a monotone relationship. By the *number of matrices*: **classical** MDS uses one matrix, **replicated** MDS several, and **weighted** MDS (INDSCAL) adds individual differences. The course focuses on **classical metric MDS**.
+**Taxonomy.** The course focuses on **classical metric MDS**.
+
+- By the *type of data*: **metric** MDS uses interval or ratio distances, and **non-metric** MDS uses ranks or ordinal data, fitting a monotone relationship.&#32;
+- By the *number of matrices*: **classical** MDS uses one matrix, **replicated** MDS several, and **weighted** MDS (INDSCAL) adds individual differences.&#32;
 
 **Classical MDS algorithm:**
 
-1. Square the proximities to get P⁽²⁾.
-2. **Double-centre** them: B = −½ J P⁽²⁾ J, with J = I − (1/n)·𝟏𝟏ᵀ. This turns squared distances into inner products around the centroid.
-3. Take the m largest positive eigenvalues Λₘ of B and their eigenvectors Eₘ.
-4. The coordinates are **X = Eₘ Λₘ^½**.
+1. Square the proximities to get P⁽²⁾. *Motive: the squared Euclidean distance between two points is dij2=(xi1-xj1)2+ (xi2-xj2)2, when this is expanded, we get that squared distances are directly related to dot products: dij2= ||xi||2 + ||xj||2 - 2xiTxj. So if we can recover the matrix of dot products between all pairs of points, we can recover their coordinates through eigendecomposition. *
+2. **Double-centre** them: B = −½ J P⁽²⁾ J, with J = I − (1/n)·𝟏𝟏ᵀ. This turns squared distances into inner products around the centroid. * Motive: looking back at the expanded function, we only want the dot product and want to get rid of ||xi||2 and ||xj||2 which represent the squared distances of the points from the origin, but we don't know the origin. Double-centering means substracting the mean of each column and row, adding the overall mean, and multiplying everything by minus one half; so every term that depends only on one object gets eliminated. When we double-centre, the terms involving the individual squared norms disappear, so Bij = xiTxj , so it removes the arbitrary choice of origin.*
+3. Take the m largest positive eigenvalues Λₘ of B and their eigenvectors Eₘ. *Motive: now we have B = XXT, where X is the matrix containing the coordinates of our points and B the matrix of dot products. With eigendecomposition we can get B=EΛET. m are the dimensions in which we will be able to project the coordinates.*
+4. The coordinates are **X = Eₘ Λₘ½**.
 
 With Euclidean input distances, classical MDS gives the same configuration as PCA. Both solve an eigenproblem and keep the largest eigenvalues, but MDS needs **only the distances**, not the original features.
 
