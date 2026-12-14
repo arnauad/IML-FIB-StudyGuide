@@ -137,7 +137,7 @@ IBL is nearest neighbour plus three things: attributes **normalised** to \[0, 1\
 
 - **IB1:** classify each new instance with the instances stored so far, record whether the prediction was right, then store it. It keeps *everything*.
 - **IB2:** stores only **misclassified** instances. This cuts storage, because points far from the class boundary are already classified correctly. It is noise-sensitive, though: noisy points are exactly the ones that get misclassified, so they get stored.
-- **IB3:** IB2 plus **"wait and see"**. It keeps a classification record per stored instance and only uses instances whose accuracy is significantly good (it drops the bad ones). This makes it tolerant to noise.
+- **IB3:** IB2 plus **"wait and see"**. It keeps a classification record per stored instance and only uses instances whose accuracy is significantly good (it drops the bad ones). This makes it tolerant to noise. By significantly good, it means that its accuracy is significantly (CI) better than just guessing the instance's class by how common it is.
 
 ### k-NN
 
@@ -242,6 +242,7 @@ Acc=\frac{TP+TN}{N}\quad Prec=\frac{TP}{TP+FP}\quad Rec=TPR=Sens=\frac{TP}{TP+FN
 - **Precision** (also called PPV): of everything I flagged positive, how much really is? **Recall** (sensitivity, TPR): of all real positives, how many did I find? **Specificity**: of all real negatives, how many did I correctly leave out?
 - **Accuracy misleads** in three cases: class skew (with 97% negatives, "always negative" scores 97%), different error costs (a missed cancer costs far more than an extra test), and when you only care about the most confident predictions.
 - **F1** is the harmonic mean of precision and recall. It is high only if both are high. The Fβ version weights recall more when β > 1. **Precision@N** = the precision among the top-N ranked results (used in retrieval).
+- **Macro average** calculates the F1 metric independent for each class and then takes the unweighted average. **Micro average** adds up the Tp, FP and FN across all classes, then calculates F1 (gives more influence to classes with more instances).
 - Always check the matrix orientation: the slides use both predicted-in-rows and true-in-rows.
 
 **Curves.** Sweeping the decision threshold over a confidence score gives one confusion matrix per threshold.
@@ -262,6 +263,7 @@ Acc=\frac{TP+TN}{N}\quad Prec=\frac{TP}{TP+FP}\quad Rec=TPR=Sens=\frac{TP}{TP+FN
 - **k-fold CV:** split into L folds. Train on L−1, test on the remaining one, rotate, and add up the results. Each example is tested exactly once. 5 or 10 folds are typical, and large datasets can use fewer. **LOOCV** (L = N) has low bias but high variance and cost, so it is for tiny datasets. Example: correct counts per fold of 11, 17, 16, 13 and 16 out of 20 → 73/100 = 73%.
 - **Variants:** *stratified* (keeps class proportions per fold), *grouped* (all records of one patient in the same fold), *blocked/rolling* (time order), *repeated* (several random partitions).
 - **Pitfalls:** *leakage*. Scaling, imputation, feature selection and SMOTE must be fitted **inside each training fold**, never on the whole dataset first. *Repeated peeking* at CV scores while selecting makes the score optimistic. Other pitfalls are dependent samples split across folds and folds with too few positives.
+- **Bootstrap: **resampling technique to estimate the uncertainty of a model by repeatedly sampling from the original dataset with replacement.
 
 ### Imbalanced data
 
@@ -296,6 +298,18 @@ As model capacity grows, bias falls and variance rises, so the generalisation er
 - If J\_cv is still dropping at the largest m, more data should still help.
 
 **Rockfall case study (LIDAR point clouds).** The data is extremely imbalanced (5,939 non-rockfall clusters vs 65 rockfalls). The pipeline chooses a resampler, then tunes the models, then selects features. Balanced accuracy at Degotalls went 0.78 (baseline) → 0.85 (resampling) → 0.89 (tuning) → 0.91 (feature selection). Each step adds value, and plain accuracy would have hidden the baseline's failure.
+
+### Statistical tests
+
+- **Sign test:** count on how many datasets each classifier wins. Under H0 (equally good) each should win about half, so a binomial test gives the p-value.
+
+* **Wilcoxon signed-ranks test:** take the score difference on each dataset, rank the absolute differences from smallest to largest, and sum the ranks of the datasets each classifier won. A big gap between the two sums gives a small p-value. Unlike the sign test, it accounts for how large the wins are.
+
+- **Friedman test:** for more than 2 classifiers. Rank the classifiers on each dataset, average each one's ranks, and test whether the averages differ more than chance. Rejecting H0 only says that not all classifiers are equal, not which ones differ, so a post-hoc test follows:
+
+* **Nemenyi test:** compares every pair of classifiers. Two differ if their average ranks differ by at least the critical difference (CD).
+* **Bonferroni correction:** run pairwise tests, but divide the significance level by the number of comparisons m (α/m), so the chance of any false positive stays at α. Bonferroni–Dunn applies it to comparisons against one control classifier.
+* **Holm correction:** a stepwise, less strict version of Bonferroni. Sort the p-values from smallest to largest and compare the i-th one with α/(m − i + 1), stopping at the first that is not significant.
 
 ### Practice: T4
 
@@ -349,7 +363,7 @@ An SVM picks the separating hyperplane with the **largest margin**. Only the clo
 
 Many hyperplanes separate linearly separable data. A perceptron finds *one* of them. An SVM finds the one farthest from the hardest points, so no prediction is very uncertain. The slide scenarios teach the rules in order: first classify the training points correctly, then maximise the margin. With an outlier, use a soft margin. With concentric classes, map to a higher dimension.
 
-**Statistical learning theory** justifies this. A fat margin leaves the separator little freedom to move, so the model is less complex. With probability 1 − η, test error ≤ training error + √\[(h(log(2N/h) + 1) − log(η/4)) / N\]. Here **h is the VC dimension** (h = m + 1 for a linear classifier in m dimensions) and N is the training size. The bound grows with h and shrinks with N. Empirical risk falls and the confidence term rises with complexity, so the guaranteed risk is U-shaped (the bias–variance picture again). The idea is that a more complex model lowers training error but raises the extra term, and more data shrinks the extra term. For SVMs, maximising the margin keeps h low, so a low training error also comes with a good guarantee on test error.
+**Statistical learning theory** justifies this. A fat margin leaves the separator little freedom to move, so the model is less complex. With probability 1 − η, test error ≤ training error + √\[(h(log(2N/h) + 1) − log(η/4)) / N\]. Here **h is the VC dimension** (h = m + 1 for a linear classifier in m dimensions) and N is the training size. The bound grows with h and shrinks with N. Empirical risk falls and the confidence term rises with complexity, so the guaranteed risk is U-shaped (the bias–variance picture again). The idea is that a more complex model lowers training error but raises the extra term, and more data shrinks the extra term. For SVMs, maximising the margin keeps h low, so a low training error also comes with a good guarantee on test error. 1-NN has infinite VC dimension.
 
 ### Linear SVM (hard margin)
 
@@ -371,13 +385,22 @@ This is a quadratic objective with linear constraints: a convex QP with a unique
 
 The solution is w = Σ αᵢyᵢxᵢ and f(x) = Σ αᵢyᵢ xᵢᵀx + b. Points with **αᵢ > 0 are the support vectors**. All others have αᵢ = 0 and could be deleted without changing the boundary. The data appear **only through inner products**, both in training and in prediction. That is the door to kernels.
 
-**The dual in plain terms.** It is the primal problem rewritten with one weight αᵢ per training point instead of w and b. Its maximum equals the primal's minimum ½‖w‖², so solving it gives the widest margin.
+**The dual in plain terms.** It is the primal problem rewritten with one weight αᵢ per training point instead of w and b. Its maximum equals the primal's minimum ½‖w‖², so solving it gives the widest margin. Why: for any α the dual value is a lower bound on ½‖w‖² (weak duality), and for SVMs the two meet at the optimum (strong duality). Pushing the bound up therefore finds the smallest ‖w‖.
 
-- i and j both run over the training points. The double sum covers every pair and is just ½‖w‖² written out with w = Σαᵢyᵢxᵢ.
+- i and j both run over the training points. The double sum covers every pair and is just ½‖w‖² written out with w = Σαᵢyᵢxᵢ. In each pair term, αᵢαⱼ is how much both points count, yᵢyⱼ is +1 for the same class and −1 otherwise, and xᵢᵀxⱼ is how similar the two points are.
 - Σαᵢyᵢ = 0: the total α on the + points equals the total α on the − points.
-- b is not in the dual. Get it from any support vector: b = yₛ − Σαᵢyᵢ xᵢᵀxₛ.
-- Prediction never needs w: f(x) = sign(Σαᵢyᵢ xᵢᵀx + b), summed over the support vectors only. Swapping xᵢᵀx for K(xᵢ, x) gives a non-linear SVM, even when the mapping has infinite dimensions (RBF).
-- 1D example: − at 0 and 1, + at 3 and 4. The support vectors 1 and 3 get α = ½, giving w = 1, b = −2, a separator at x = 2 and margin 2.
+- b is not in the dual. Get it from any support vector: b = yₛ − Σαᵢyᵢ xᵢᵀxₛ. This works because support vectors lie exactly on a margin plane: yₛ(wᵀxₛ + b) = 1.
+- Prediction never needs w: f(x) = sign(Σαᵢyᵢ xᵢᵀx + b), summed over the support vectors only. Every other point has αᵢ = 0, so a new x only needs its kernel value with each support vector. Swapping xᵢᵀx for K(xᵢ, x) gives a non-linear SVM, even when the mapping has infinite dimensions (RBF).
+- 1D example: − at 0 and 1, + at 3 and 4. The support vectors 1 and 3 get α = ½, giving w = 1, b = −2, a separator at x = 2 and margin 2. From the dual: the balance forces α₁ = α₃ = α, the double sum over the pairs (1,1), (3,3), (1,3), (3,1) is α² + 9α² − 3α² − 3α² = 4α², so the objective is 2α − 2α², largest at α = ½.
+- Kernel example: − at x = 0, + at x = ±2, so no single threshold works. With φ(x) = (x, x²), K(x, z) = xz + x²z² is computed from the original numbers. Solving the dual with K gives f(x) = sign(x²/2 − 1), which predicts + when |x| > √2: a non-linear rule found without ever building φ or w.
+- Workflow: solve the dual → one αᵢ per point (αᵢ > 0 marks the support vectors) → b from a support vector → predict with f(x) = sign(Σαᵢyᵢ K(xᵢ, x) + b).
+
+There are three main motivations behind using the dual:
+
+- Kernels: in the dual, the data only appears as dot products xᵢᵀxⱼ. Replace those with K(xᵢ, xⱼ) and you get a non-linear SVM, even in an infinite feature space.
+
+* Support vectors pop out: the solution gives αᵢ > 0 only for the points that matter, so the model is sparse and cheap to use.
+* Size: the number of unknowns is N (one α per point), not the dimension of the feature space, so huge or infinite feature spaces aren't a problem.
 
 ### Soft margin
 
@@ -385,7 +408,7 @@ Real data is noisy and not separable. **Slack variables** ξᵢ ≥ 0 relax the 
 
 - ξ = 0: on or outside the margin. 0 < ξ ≤ 1: inside the margin but on the correct side (a margin violation). ξ > 1: misclassified.
 - **C is the regularisation knob.** *Small C*: violations are cheap, so the margin is wide, more errors are allowed and the model is simpler (risk of underfitting). *Large C*: violations are expensive, so the margin is narrow and the model fits the training data hard (risk of overfitting). *C = ∞*: the hard margin.
-- The dual is identical except for the box constraint **0 ≤ αᵢ ≤ C**. The slack variables do not appear in the dual.
+- The dual is identical except for the box constraint **0 ≤ αᵢ ≤ C**. The slack variables do not appear in the dual. αᵢ = 0: not a support vector. 0 < αᵢ < C: support vector exactly on the margin. αᵢ = C: support vector inside the margin or misclassified.
 - Prediction: the score wᵀx + b > 0 gives +1. You can also abstain ("don't know") when the score lies between −t and t.
 
 &#91;image: Soft margin with slack variables\]
@@ -398,7 +421,7 @@ Map the inputs with φ into a higher-dimensional **feature space** where the cla
 
 **Example:** K(x, y) = (1 + x₁y₁ + x₂y₂)² equals the inner product of the 6-D vectors φ(x) = (1, √2x₁, √2x₂, x₁², x₂², √2x₁x₂). So one cheap 2-D computation replaces a 6-D one.
 
-**Mercer's condition:** a valid kernel must be symmetric and positive (semi-)definite, so the kernel (Gram) matrix is PSD and the QP stays convex.
+**Mercer's condition:** a valid kernel must be symmetric and positive (semi-)definite, so the kernel (Gram) matrix is PSD and the QP stays convex. This guarantees that the kernel behaves as a valid inner product of some feature space.
 
 | Kernel | K(xᵢ, xⱼ) | Notes |
 | --- | --- | --- |
@@ -457,7 +480,7 @@ The kernel dual is the same as before with xᵢᵀxⱼ replaced by K(xᵢ, xⱼ)
 
 ## T6. Feature selection
 
-Feature selection keeps a **subset of the original features** chosen by some criterion, to fight the curse of dimensionality. Every method is a combination of a search direction, a search strategy, an evaluation criterion and a selection principle (filter, wrapper or embedded).
+Feature selection keeps a **subset of the original features** chosen by some criterion, to fight the curse of dimensionality. Every method is a combination of a search direction, a search strategy, an evaluation criterion and a selection principle.
 
 ### Why and what
 
@@ -519,15 +542,11 @@ A subset is good if knowing its feature values tells you a lot about the class.
 
 ### Representative algorithms
 
-| Algorithm | Strategy | Criterion | Idea |
-| --- | --- | --- | --- |
-| **Focus** | Exhaustive | Consistency | Try subsets in order of increasing size and return the first fully consistent one (the minimum consistent subset) |
-| **MIFS** | Heuristic (forward) | Information | Greedily add the f maximising I(C; f) − β·Σ\_{s∈S} I(f; s): relevance minus redundancy |
-| **LVF** (Las Vegas Filter) | Random | Consistency | Random subsets; keep the smallest whose inconsistency is below γ |
-| **LVW** (Las Vegas Wrapper) | Random | Accuracy | Same as LVF but scored by the learner's accuracy |
-| **Relief / ReliefF** | Weighting | Distance | Pick a random instance I, find its nearest hit H (same class) and nearest miss J (other class), then wⱼ ← wⱼ − diff(j, I, H)²/m + diff(j, I, J)²/m. Keep features with w > τ. ReliefF handles several classes |
-
-The intuition behind Relief: a good feature has *similar* values for neighbours of the same class and *different* values for neighbours of different classes.
+- **FOCUS:** Exhaustive search with SFG, keeping the feature subset with the fewest features that satisfies the consistency criterion. A subset is consistent if instances with identical values for the selected features always have the same class label.
+- **MIFS:** Heuristic search with SFG. At each iteration, we greedily add the feature that maximizes a score based on mutual information. A feature is rewarded for providing information about the class (reducing uncertainty) and penalized if it provides redundant information already captured by previously selected features. I(C; f) − β·Σ\_{s∈S} I(f; s).
+- **Las Vegas Filter:** Random, non-deterministic search of feature subsets, where we evaluate each subset using the consistency criterion. The objective is to find a small subset that satisfies consistency.
+- **Las Vegas Wrapper:** Random, non-deterministic search of feature subsets, but now we use a wrapper approach. For each candidate subset, we train a model using only those features and evaluate its performance (e.g., classification accuracy). We select the subset that achieves the best performance.
+- **Relief:** It does not directly select features, but assigns weights to them using a distance-based evaluation criterion. For each instance in the training data, we find its nearest hit (nearest neighbour with the same class) and nearest miss (nearest neighbour with a different class). For each feature, we increase its weight if the hit has a similar value and the miss has a different value. Finally, we can select features by applying a threshold to their weights or ranking them and choosing the best ones. wⱼ ← wⱼ − diff(j, I, H)²/m + diff(j, I, J)²/m.
 
 ### Practice: T6
 
@@ -591,9 +610,25 @@ A **metric** satisfies four properties: symmetry d(A, B) = d(B, A); d(A, A) = 0;
 
 **Cosine** compares directions. **Pearson** compares mean-centred profiles. The dissimilarities 1 − cos and 1 − corr are **not metrics**, because they can break the triangle inequality. Use Jaccard for binary sets where shared absences don't count.
 
+**Clustering:** group objects so that within-cluster similarity is high and between-cluster similarity low.
+
+**Types of clusterings:**
+
+- **Hierarchical: **Clusters are organized in a nested tree structure. Smaller clusters are progressively merged into larger ones (or vice versa). **Partitional: **Divides the dataset into separate clusters without a hierarchical structure.
+- **Exclusive: **Each object belongs to exactly one cluster. **Overlapping: **An object can belong to multiple clusters simultaneously. **Fuzzy: **Objects have a membership degree (between 0 and 1) for each cluster, rather than a strict assignment.
+- **Complete: **Every object is assigned to a cluster.  **Partial: **Some objects are deliberately left unassigned, usually because they are considered noise or outliers.
+
+**Types of clusters:**
+
+- **Well separated: **A cluster is a group of objects where every object is closer to objects within its cluster than to objects outside it.
+- **Prototype / center-based: **Objects belong to the cluster whose representative center they are closest to. The center is a centroid (mean, for numerical data) or a medoid (actual representative object). Typically produces globular clusters.
+- **Graph / contiguity-based: **Objects form a cluster if they are connected through neighboring objects in a graph. A cluster is a connected component. Noise points can sometimes bridge otherwise separate clusters.
+- **Density-based: **A cluster is a dense region of objects separated from other dense regions by areas of low density. Can identify irregularly shaped clusters and handle noise.
+- **Conceptual: **Objects belong together because they share a particular property or concept, even if they are not necessarily close in terms of distance.
+
 ### Hierarchical agglomerative clustering (HAC)
 
-Start with every point as its own cluster. Repeatedly **merge the two most similar clusters** and update the proximity matrix, until one cluster is left. The result is a **dendrogram**: leaves are points, and the height of a merge is the linkage distance. Cut it horizontally to get a partition. Big gaps between merge heights suggest good cuts. Rotating branches does not change the tree. *Divisive* (top-down) clustering splits instead of merging.
+Start with every point as its own cluster. Repeatedly **merge the two most similar clusters** and update the proximity matrix, until one cluster is left. The result is a **dendrogram**: leaves are points, and the height of a merge is the linkage distance. Cut it horizontally to get a partition. Big gaps between merge heights suggest good cuts; the height at which two clusters merge in the dendogram represents the distance between them at the moment. Rotating branches does not change the tree. *Divisive* (top-down) clustering splits instead of merging.
 
 Once a cluster holds several points, HAC needs a rule (linkage) for the distance between two *clusters*, so it can fill the proximity matrix and pick the closest pair to merge.
 
@@ -622,18 +657,22 @@ After merging i and j, single link updates d(i∪j, k) = min(d(i, k), d(j, k)) a
 K-Means minimises **SSE = Σₗ Σ\_{x∈Cₗ} ‖x − μₗ‖²**. Neither step can increase SSE, so it **always converges, but to a local optimum**. The global optimum is NP-hard. Cost is **O(t·k·n·m)**: linear, much cheaper than HAC.
 
 - **Weaknesses:** you must choose k; it is sensitive to the initial seeds (so do multiple restarts or seed with HAC); outliers pull the mean; it only finds convex, roughly spherical clusters; and the mean must be defined (no categorical data).
-- **Variants:** **k-modes** uses modes and a matching dissimilarity for categorical data. **k-prototypes** handles mixed data.
+- **k-modes **(categorical data)**:** The centre is the mode, the most frequent attribute in the cluster, and the distance the number of attributes that don't match. **k-prototypes **(mixed data)**:** The centre is the mean of the numeric attributes and the mode for the categorical ones, and the distance is the squared Euclidean distance on the numeric part added to γ times the number of mismatches on the categorical part. γ balances how much the categories count.
 - **Bisecting K-Means:** start with one cluster. Repeatedly pick a cluster (the largest or most heterogeneous), split it with 2-means several times, and keep the best split. It gives a top-down hierarchy and is less sensitive to initialisation.
 
 ### Fuzzy C-Means (FCM)
 
-In fuzzy sets (Zadeh), membership is a degree in \[0, 1\]. In FCM each point k has a membership uᵢₖ in every cluster i, with **Σᵢ uᵢₖ = 1**. FCM minimises J = Σₖ Σᵢ uᵢₖ^m ‖xₖ − vᵢ‖² by alternating two updates:
+In fuzzy sets (Zadeh), membership is a degree in \[0, 1\]. In FCM each point k has a membership uᵢₖ in every cluster i, with **Σᵢ uᵢₖ = 1**. FCM minimises J = Σₖ Σᵢ uᵢₖm ‖xₖ − vᵢ‖² by alternating two updates:
 
 ```latex
 v_i=\frac{\sum_k u_{ik}^m x_k}{\sum_k u_{ik}^m}\qquad u_{ik}=\left(\sum_{j=1}^{c}\left(\frac{\lVert x_k-v_i\rVert}{\lVert x_k-v_j\rVert}\right)^{2/(m-1)}\right)^{-1}
 ```
 
-- **Fuzzifier m > 1** (usually 2). As m → 1 the result becomes crisp (like K-Means). A large m gives diffuse memberships, all near 1/c.
+Basically, we iteratively update the cluster centers by calculating the weighted mean of all data points, where the weights are their membership degrees raised to the **fuzzifier** parameter m. Then, we recompute the membership of each point to every cluster based on its distance to the cluster centers.&#32;
+
+- The fuzzifier parameter m controls how memberships are distributed:
+  - When m → 1, memberships become increasingly crisp (similar to K-means), with each point essentially belonging to one cluster.
+  - When m increases, memberships become softer and more evenly distributed across clusters, meaning points can have significant membership in multiple clusters. A large m gives diffuse memberships, all near 1/c.
 - Typical settings: stop when the change in the centres ‖Vₜ − Vₜ₋₁‖ < ε (for example 0.01) or after T = 100 iterations.
 - **To get a crisp result**, assign each point to the cluster where its membership is largest.
 - **Choosing c:** minimise the performance index P(c) = Σ u^m (‖x − v‖² − ‖v − x̄‖²), which is within-cluster spread minus between-cluster spread.
@@ -641,15 +680,23 @@ v_i=\frac{\sum_k u_{ik}^m x_k}{\sum_k u_{ik}^m}\qquad u_{ik}=\left(\sum_{j=1}^{c
 
 ### EM and Gaussian mixture models
 
-A **GMM** models the density as p(x) = Σⱼ πⱼ N(x | μⱼ, Σⱼ), with mixing weights πⱼ ≥ 0 that sum to 1. The covariance type sets the cluster shape: *full* (any ellipse), *diagonal* (axis-aligned ellipses), *tied* (all share one shape) or *spherical* (circles). **EM** (Dempster, Laird and Rubin, 1977) finds maximum-likelihood parameters when some variables are hidden; here the hidden variable is which component generated each point.
+A **GMM** models the density as p(x) = Σⱼ πⱼ N(x | μⱼ, Σⱼ), with mixing weights πⱼ ≥ 0 that sum to 1.. The covariance type sets the cluster shape: *full* (any ellipse), *diagonal* (axis-aligned ellipses), *tied* (all share one shape) or *spherical* (circles). **EM** (Dempster, Laird and Rubin, 1977) finds maximum-likelihood parameters when some variables are hidden; here the hidden variable is which component generated each point.&#32;
+
+GMM assumes that the data was generated by a mixture of several Gaussian distributions. It uses probabilistic membership, where each point has a probability of belonging to a cluster.
+
+The whole dataset is a mix of K Gaussian blobs, one blob per cluster. Each blob has a centre μ, a shape Σ (circle or ellipse) and a size π (what share of the points it holds). The EM the algorithm finds the best μ, Σ and π for every blob. You can't compute them directly, because you don't know which blob each point came from.
 
 &#91;image: Gaussian mixture model and covariance types\]
 
 *T8. A GMM is a weighted sum of Gaussians. The covariance type (full, diagonal, tied, spherical) fixes each cluster's shape.*
 
-- **E-step:** compute the responsibilities P(Cⱼ | x) = πⱼ p(x | Cⱼ) / Σₗ πₗ p(x | Cₗ) using Bayes' rule.
+EM alternates two steps:
+
+- **E-step:** compute the responsibilities P(Cⱼ | x) = πⱼ p(x | Cⱼ) / Σₗ πₗ p(x | Cₗ) using Bayes' rule, it basically computes the probability that it came from each blob
 - **M-step:** re-estimate π, μ and Σ from the points weighted by those responsibilities.
 - Repeat until the log-likelihood stops increasing. EM converges to a local optimum, so it depends on the initialisation.
+
+To initialise, the K is chosen and give each blob a starting guess. You choose K yourself, then give each blob a starting guess: The μ can come from a quick K-means run, Σ is the covariance of the whole dataset and π 1/K for all blobs. EM is usually run several times from different starts, keeping the run with the highest likelihood.
 
 EM is a **soft, probabilistic K-Means**: the E-step corresponds to K-Means' assignment step and the M-step to its update step. Other uses of EM: filling in missing data and semi-supervised learning. In the "purple points" example, red and blue Gaussians are recovered from unlabelled data, with means 2.90 and 6.83 against true values 2.81 and 6.97.
 
@@ -734,6 +781,8 @@ FA has three problems: there is no statistical criterion to test the solution ag
 | Explains | **Total variance** | **Covariances/correlations** (shared variance) |
 | Purpose | Data reduction | Understanding the underlying constructs |
 
+PCA has no error term and explains all of the variance. It's a descriptive way to compress data. FA explains only the variance the variables share, with a separate error for each variable. It's a model of hidden causes.
+
 ### PCA
 
 PCA is an orthogonal linear transformation (a **rotation** of the axes). PC1 is the direction of greatest variance, PC2 is the orthogonal direction with the next greatest variance, and so on. The components are **uncorrelated**.
@@ -747,7 +796,7 @@ PCA is an orthogonal linear transformation (a **rotation** of the axes). PC1 is 
 5. Project: TransformedData = FeatureVectorᵀ × DataAdjust.
 6. (Optional) Reconstruct: DataAdjust ≈ FeatureVector × TransformedData, then add the mean back. This is exact with all components and approximate with fewer.
 
-**How many components?** The proportion of variance explained by PCᵢ is λᵢ/Σλ. Keep enough for 80–95% of the variance, look for the elbow of the **scree plot**, or keep components with λ > 1 (the Kaiser rule, on the correlation matrix). In the slides' 2-D example the eigenvalues are 1.284 and 0.049, so PC1 holds about 96% of the variance.
+**How many components?** The proportion of variance explained by PCᵢ is λᵢ/Σλ. Keep enough for 80–95% of the variance, look for the elbow of the **scree plot **(PCs x eigenvalues plot, before the elbow components explain substantial variance and after components contribute little additional variance), or keep components with λ > 1 (the Kaiser rule, on the correlation matrix). In the slides' 2-D example the eigenvalues are 1.284 and 0.049, so PC1 holds about 96% of the variance.
 
 **Eigenvector check:** A = \[\[2, 3\], \[2, 1\]\] and u = (3, 2) give Au = (12, 8) = 4u, so λ = 4.
 
@@ -776,9 +825,9 @@ Three measures of non-Gaussianity:
 - **Entropy:** the Gaussian has the *maximum* entropy among all continuous probability distributions for a given variance (this is tied with the next point).
 - **Negentropy:** It measures the difference between the entropy of a Gaussian variable and that of our variable, assuming equal variance. The more non-Gaussian the distribution, the larger its negentropy. J(y) = H(y\_gauss) − H(y) ≥ 0, and 0 only for a Gaussian. It is robust but hard to compute, so it is approximated with functions like log cosh. We can maximize the negentropy of wᵀx.
 
-**FastICA** is a fixed-point iteration: w ← E{x(wᵀx)³} − 3w, then normalise w.
+**FastICA** is a fixed-point iteration: w ← E{x(wᵀx)³} − 3w, then normalise w. FastICA finds the most non-Gaussian combination of observations, assumes it represents one source, removes its contribution from the subsequent search, and repeats the process to find the remaining sources.
 
-**ICA's ambiguities:** you cannot recover the sources' **scale (or sign)**, nor their **order**. You also need at least as many sensors as sources.
+**ICA's ambiguities:** you cannot recover the sources' **scale (or sign)**, nor their **order**. You also need at least as many sensors as sources, as with n observations, you can find at most n independent sources.&#32;
 
 |  | PCA | ICA |
 | --- | --- | --- |
@@ -851,10 +900,16 @@ A projection can never preserve all distances, so each method minimises its own 
 
 | Method | E | Emphasis |
 | --- | --- | --- |
-| MDS, PCA | (d\_x − d\_y)² | All distances equally, so large distances dominate (global structure) |
-| Sammon | (d\_x − d\_y)² / d\_x | Divides by d\_x, so errors on **small** distances weigh more (local structure) |
-| CCA | (d\_x − d\_y)²·e^(−d\_y) | Small projected distances (local) |
-| SOM | d\_x²·h(d\_y) | Neighbourhood on the map grid |
+| MDS, PCA | (d\_x − d\_y)² | All distances equally, so large distances dominate (global structure). It keeps the global layout right (far groups stay far), but close points may get squashed together |
+| Sammon | (d\_x − d\_y)² / d\_x | Divides by d\_x, so errors on **small** distances weigh more (local structure). It keeps local neighbourhoods accurate |
+| CCA | (d\_x − d\_y)²·e^(−d\_y) | Small projected distances (local). Far pairs can stretch freely, so it can unfold curved shapes |
+| SOM | d\_x²·h(d\_y) | Neighbourhood on the map grid. It keeps the topology: who is next to whom. |
+
+• PCA keeps the directions of maximum variance, with a linear projection. It can squash structure that isn't along those directions.
+
+• MDS keeps the distances between points: points far apart stay far apart, close ones stay close.
+
+• SOM keeps the neighbourhoods (topology): similar inputs land on nearby cells of a 2D grid. It's non-linear.
 
 ### Self-organising maps (Kohonen, 1982)
 
@@ -872,7 +927,7 @@ SOMs are inspired by **cortical maps**: nearby stimuli activate nearby areas of 
 4. Update the winner **and its neighbours**: wᵢ ← wᵢ + α(t)·φ(i, k)·(x − wᵢ). This is the *cooperative* part. φ is usually a Gaussian of the grid distance between i and k, equal to 1 at the winner.
 5. Shrink both the learning rate α(t) and the neighbourhood radius over time. Repeat for many epochs.
 
-- There are two **training phases**: *unfolding* (a large neighbourhood spreads the map over the data) and *fine-tuning* (a small neighbourhood matches the neurons closely to the data).
+- There are two **training phases**: *unfolding* (a large neighbourhood spreads the map over the data; high α and φ) and *fine-tuning* (a small neighbourhood matches the neurons closely to the data; low α and φ).
 - **Quality measures.** The *quantisation error* is the mean distance from each input to its BMU (how well the prototypes represent the data). The *topological error* is the fraction of inputs whose 2nd-best unit is **not** adjacent to the BMU on the grid. A high topological error means the map is folded or twisted, or the problem is complex.
 - **K-Means is a special case of SOM**: if the neighbourhood is only the winner (φ = 0 for every other neuron), SOM becomes online K-Means with prototypes as centroids. SOM clusters and projects *at the same time*.
 
@@ -1133,6 +1188,8 @@ There are four **retention policies** (what to do with each newly solved query):
 **Statistics recap.** *Descriptive* statistics summarise (mean, median, mode, variance, IQR, skewness, kurtosis, covariance, correlation). *Inferential* statistics generalise from a sample to the population (hypothesis tests, p-values, type I/II errors, confidence intervals, ANOVA, chi-square). Bayes: P(A|B) = P(B|A)P(A)/P(B).
 
 **Demšar (2006): comparing classifiers over multiple datasets.** This is a mandatory reading.
+
+We have the scores of classifiers on N datasets and we want to know whether the differences are real or luck.&#32;
 
 - **Two classifiers:** use the **Wilcoxon signed-ranks test**. Rank the absolute differences per dataset and compare the rank sums of positive and negative differences. It is robust to outliers and non-normality. The **sign test** (count wins, losses and ties, binomial) is valid but weaker. **Avoid paired t-tests and averaging scores over datasets.**
 - **More than two classifiers:** use the **Friedman test**, a non-parametric repeated-measures ANOVA. Rank the algorithms on each dataset (1 = best; ties share the average rank), then test whether the average ranks differ. If H₀ is rejected, run a **post-hoc** test:
